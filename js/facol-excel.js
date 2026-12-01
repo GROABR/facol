@@ -122,8 +122,12 @@
     const tr = 4 + Math.max(formato.length, 1); celda(fd, `F${tr}`, 'TOTAL', {bold: 1, fill: GRIS});
     celda(fd, `G${tr}`, {formula: formato.length ? `SUM(G4:G${tr - 1})` : '0', result: R(formato.reduce((s, d) => s + +d.monto, 0))}, {money: 1, bold: 1, fill: GRIS});
 
-    /* ---------- FORMATO FACTURA (oculta): idéntica a la del FACOL de ejemplo ---------- */
-    if (factura && factura.n > 0 && factura.plantilla) await formatoFactura(ExcelJS, wb, op, dep, factura);
+    // letra fija (Calibri 11) en las hojas de la app: así no cambian aunque el libro tome la letra estándar del formato de factura
+    for (const w of [cs, ssp, pre, fd]) w.eachRow(row => row.eachCell(c => { if (c.value !== null && c.value !== undefined && !(c.font && c.font.name)) c.font = Object.assign({size: 11}, c.font || {}, {name: 'Calibri'}); }));
+
+    /* ---------- formato oficial de facturación (hojas FACTURA, COMPLEMENTO y DATOS, ocultas) ---------- */
+    const usaFormato = !!(factura && factura.n > 0 && factura.plantilla);
+    if (usaFormato) await formatoFactura(ExcelJS, wb, op, dep, factura);
     /* (respaldo si no se tiene el formato) SOLICITUD FACTURA sencilla */
     else if (factura && factura.n > 0) {
       const sf = wb.addWorksheet('SOLICITUD FACTURA'); const d = factura.datos || {};
@@ -155,43 +159,81 @@
     // la hoja de comisiones va oculta; ninguna hoja lleva líneas de cuadrícula
     cs.state = 'hidden';
     for (const w of wb.worksheets) {
+      if (/^(FACTURA|COMPLEMENTO|DATOS)/.test(w.name)) continue;   // las hojas del formato oficial quedan tal cual
       w.properties.tabColor = {argb: AZUL};
       const v = (w.views && w.views[0]) || {}; w.views = [{...v, showGridLines: false}];
     }
     wb.views = [{activeTab: 1, firstSheet: 1, visibility: 'visible'}];
-    const buf = await wb.xlsx.writeBuffer();
-    return new Uint8Array(buf);
+    let buf = new Uint8Array(await wb.xlsx.writeBuffer());
+    if (usaFormato) buf = await letraEstandar(buf, factura.plantilla);
+    return buf;
+  }
+  /** Pone en el libro la misma letra estándar ("Normal") del formato de factura (Verdana 12).
+      Excel mide el ancho de las columnas con esa letra; sin esto las columnas del formato se ven más angostas. */
+  async function letraEstandar(bytes, plantilla) {
+    const Zip = typeof JSZip !== 'undefined' ? JSZip : require('jszip');
+    const fuente0 = xml => (xml.match(/<fonts\b[^>]*>\s*(<font\b[\s\S]*?<\/font>|<font\/>)/) || [])[1];
+    const tz = await Zip.loadAsync(plantilla); const tst = await tz.file('xl/styles.xml').async('string'); const tf = fuente0(tst);
+    if (!tf) return bytes;
+    const z = await Zip.loadAsync(bytes); let st = await z.file('xl/styles.xml').async('string');
+    const f0 = fuente0(st); if (!f0) return bytes;
+    st = st.replace(f0, tf);
+    // paleta de colores propia del formato (los textos usan colores "por número")
+    const paleta = (tst.match(/<colors>[\s\S]*?<\/colors>/) || [''])[0];
+    if (paleta) { st = st.replace(/<colors>[\s\S]*?<\/colors>/, ''); st = /<extLst>/.test(st) ? st.replace('<extLst>', paleta + '<extLst>') : st.replace('</styleSheet>', paleta + '</styleSheet>'); }
+    z.file('xl/styles.xml', st);
+    return z.generateAsync({type: 'uint8array', compression: 'DEFLATE'});
   }
   /** Copia la hoja FORMATO FACTURA del formato (app/formatos/formato-factura.xlsx) y llena un bloque por factura.
       Cada bloque ocupa 40 filas (empieza en la 3, 43, 83…); la celda Q1 es "No. Fact". */
   async function formatoFactura(ExcelJS, wb, op, dep, factura) {
-    // Formato estandarizado: se copia tal cual (colores, letras, bordes, textos y fórmulas) y solo se llenan los datos.
+    // Formato oficial "FORMATO FACTURACION y COMPLEMENTO DE PAGO 2026": hojas FACTURA, COMPLEMENTO y DATOS.
+    // Se copian idénticas (colores, letras, bordes, combinadas, anchos, altos y tema) y solo se llenan los datos.
     const t = new ExcelJS.Workbook(); await t.xlsx.load(factura.plantilla);
-    const src = t.worksheets[0]; const ws = wb.addWorksheet('FORMATO FACTURA');
-    ws.model = Object.assign({}, src.model, {name: 'FORMATO FACTURA', mergeCells: src.model.merges});
-    // las celdas dentro de una combinación pierden sus bordes/relleno al combinar: se copian uno por uno
-    const dims = src.dimensions || {bottom: 200, right: 17};
-    for (let r = 1; r <= Math.max(dims.bottom || 0, 200); r++) for (let c = 1; c <= Math.max(dims.right || 0, 17); c++) {
-      const s = src.getCell(r, c).style; if (s && Object.keys(s).length) ws.getCell(r, c).style = JSON.parse(JSON.stringify(s));
-    }
-    // el tema de colores del formato original (sin esto los azules cambian de tono)
-    if (t._themes && Object.keys(t._themes).length) wb._themes = t._themes;
-    wb.calcProperties = Object.assign({}, wb.calcProperties, {fullCalcOnLoad: true});   // Excel recalcula al abrir, como en el original
+    if (t._themes && Object.keys(t._themes).length) wb._themes = t._themes;   // mismo tema de colores que el formato
+    const copiar = (src, nombre) => {
+      const ws = wb.addWorksheet(nombre);
+      ws.model = Object.assign({}, src.model, {name: nombre, mergeCells: src.model.merges});
+      const dd = src.dimensions || {}; const R = Math.max(dd.bottom || 0, 40), C = Math.max(dd.right || 0, 16);
+      for (let r = 1; r <= R; r++) for (let c = 1; c <= C; c++) { const s = src.getCell(r, c).style; if (s && Object.keys(s).length) ws.getCell(r, c).style = JSON.parse(JSON.stringify(s)); }
+      ws.state = 'hidden';
+      return ws;
+    };
     const d = factura.datos || {};
-    const bloques = []; for (let r = 3; r < 400; r += 40) if (String(ws.getCell(`B${r + 1}`).value || '').startsWith('Empresa Que Factura')) bloques.push(r); else break;
-    const n = Math.min(Math.max(1, Math.floor(factura.n)), bloques.length);
-    ws.getCell('Q1').value = n;                                               // "No. Fact"
+    const sF = t.getWorksheet('FACTURA'), sC = t.getWorksheet('COMPLEMENTO'), sD = t.getWorksheet('DATOS');
+    if (!sF) throw new Error('El formato de factura no tiene la hoja FACTURA');
+    const n = Math.max(1, Math.min(15, Math.floor(factura.n) || 1));
+    // reparto exacto en centavos entre las facturas; la última absorbe la diferencia
+    const totalC = Math.round(dep * 100), base = Math.floor(totalC / n);
+    const totales = Array.from({length: n}, (_, i) => (i === n - 1 ? totalC - base * (n - 1) : base) / 100);
     const empresa = op.empresa_factura || d.empresa_factura || '', cliente = op.razon_social || op.cliente_nombre || '';
-    const sub1 = Math.round(dep / 1.16 / n * 1e6) / 1e6;
-    bloques.forEach((r, i) => {
-      if (i >= n) return;                                                      // los bloques que no se usan quedan como en el formato
-      ws.getCell(`F${r + 1}`).value = empresa;
-      ws.getCell(`F${r + 3}`).value = cliente;
-      if (d.rfc) ws.getCell(`D${r + 4}`).value = d.rfc;
+    const fecha = fmtDay(op.fecha_deposito);
+    const pon = (ws, a, v) => { if (v !== undefined && v !== null && v !== '') ws.getCell(a).value = v; };
+    totales.forEach((tot, i) => {
+      const ws = copiar(sF, n === 1 ? 'FACTURA' : `FACTURA ${i + 1}`);
+      pon(ws, 'F3', empresa); pon(ws, 'F5', cliente); pon(ws, 'D6', d.rfc);
+      pon(ws, 'D7', d.calle); pon(ws, 'I7', d.no_exterior); pon(ws, 'M7', d.no_interior);
+      pon(ws, 'D8', d.ciudad); pon(ws, 'I8', d.municipio); pon(ws, 'M8', d.estado_fiscal);
+      pon(ws, 'D9', d.colonia); pon(ws, 'I9', d.cp); pon(ws, 'D10', fecha);
+      pon(ws, 'D11', d.correo_factura); pon(ws, 'I13', d.uso_cfdi); pon(ws, 'D15', d.moneda);
+      const sub = Math.round(tot / 1.16 * 1e6) / 1e6;                       // subtotal + IVA 16% = importe de esta factura
+      ws.getCell('K18').value = sub; ws.getCell('N18').value = {formula: 'K18', result: sub};
+      pon(ws, 'C34', op.banco_receptor || d.banco_receptor); pon(ws, 'C35', op.cuenta_receptora || d.cuenta_receptora);
+      if (n > 1) pon(ws, 'F37', `Factura ${i + 1} de ${n} · ${op.folio}`);
     });
-    // valor unitario igual que en el original: depósito (de FORMATO DISP) / 1.16 / No. Fact; los demás bloques lo toman con sus fórmulas
-    ws.getCell(`K${bloques[0] + 16}`).value = {formula: `(((+'FORMATO DISP'!$C$15)/1.16))/$Q$1`, result: sub1};
-    ws.state = 'hidden';
+    if (sC) {   // solicitud de complemento de pago: una fila por factura
+      const wc = copiar(sC, 'COMPLEMENTO');
+      const rfcEmpresa = (() => { if (!sD) return ''; const key = String(empresa).toUpperCase().replace(/[^A-Z0-9]/g, '');
+        for (let r = 1; r <= (sD.dimensions && sD.dimensions.bottom || 0); r++) { const nom = String(sD.getCell(r, 2).value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+          if (key && nom === key) return String(sD.getCell(r, 1).value || ''); } return ''; })();
+      pon(wc, 'B4', empresa); pon(wc, 'B5', d.rfc_empresa || rfcEmpresa); pon(wc, 'B6', cliente); pon(wc, 'B7', d.rfc);
+      totales.slice(0, 10).forEach((tot, i) => { const r = 10 + i;
+        pon(wc, `C${r}`, fecha); wc.getCell(`D${r}`).value = tot; pon(wc, `E${r}`, op.cuenta_receptora || d.cuenta_receptora);
+        pon(wc, `F${r}`, op.banco_ordenante || d.banco_ordenante); pon(wc, `G${r}`, op.banco_receptor || d.banco_receptor); });
+      wc.getCell('D20').value = {formula: 'SUM(D10:D19)', result: Math.round(dep * 100) / 100};
+    }
+    if (sD) copiar(sD, 'DATOS');
+    wb.calcProperties = Object.assign({}, wb.calcProperties, {fullCalcOnLoad: true});
     return n;
   }
   return {generar, formatoFactura};
