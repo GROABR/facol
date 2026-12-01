@@ -129,7 +129,11 @@ const DATOS_VACIOS = {cliente: '', razon_social: '', rfc: '', empresa_factura: '
 async function datosColorines(mod = modulo) { const d = await getConfig(cfgModulo(mod, 'datos'), null); return {...(mod === 'colorines' ? DATOS_COLORINES : DATOS_VACIOS), ...(d || {})}; }
 const CAMPOS_DATOS = [['cliente', 'Cliente (nombre corto)'], ['razon_social', 'Nombre fiscal del cliente'], ['rfc', 'RFC del cliente'], ['empresa_factura', 'Empresa que factura'],
   ['banco_receptor', 'Banco receptor'], ['cuenta_receptora', 'Cuenta receptora'], ['banco_ordenante', 'Banco ordenante'], ['cuenta_ordenante', 'Cuenta ordenante'],
-  ['solicitante', 'Solicitante'], ['autorizado_por', 'Autorizado por']];   // forma de pago, uso CFDI, etc. salen tal cual del formato de factura estandarizado
+  ['solicitante', 'Solicitante'], ['autorizado_por', 'Autorizado por'],
+  // datos que pide el formato oficial de facturación (hoja FACTURA y COMPLEMENTO)
+  ['rfc_empresa', 'RFC de la empresa que factura'], ['calle', 'Dirección fiscal del cliente (calle)'], ['no_exterior', 'No. exterior'], ['no_interior', 'No. interior'],
+  ['colonia', 'Colonia'], ['ciudad', 'Ciudad'], ['municipio', 'Municipio'], ['estado_fiscal', 'Estado'], ['cp', 'C.P.'],
+  ['correo_factura', 'Correo para la factura'], ['uso_cfdi', 'Uso CFDI']];   // forma y método de pago salen tal cual del formato
 const FORMAS_PAGO = ['EFECTIVO', 'TRANSFERENCIA', 'TRANSFERENCIA/EFECTIVO', 'CASA'];
 
 VIEWS.esquemaColorines = async main => {
