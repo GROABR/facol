@@ -2,6 +2,9 @@
    Al abrir, la app de escritorio busca una versión nueva, la descarga sola y muestra un aviso para reiniciar.
    Después de actualizar (o la primera vez que abres una versión nueva) aparecen las novedades. */
 const NOVEDADES = [
+  {version: '1.7.6', puntos: [
+    'Nuevo formato oficial de facturación 2026: el Excel trae las hojas FACTURA (una por factura), COMPLEMENTO (solicitud de complemento de pago) y DATOS, idénticas al formato.',
+    'En "Datos y comisiones" se capturan el domicilio fiscal del cliente, el correo, el uso CFDI y el RFC de la empresa que factura.']},
   {version: '1.7.5', puntos: [
     'La hoja FORMATO FACTURA del Excel es idéntica al formato estandarizado (colores, letras, bordes, textos y fórmulas); solo se llenan empresa, cliente, RFC y No. Fact.',
     'Los usuarios de solo consulta pueden enviar el cuestionario de alta y la liga de cambio de cuenta por correo (menú "Enviar cuestionarios").',
