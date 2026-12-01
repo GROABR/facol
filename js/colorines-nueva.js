@@ -180,7 +180,7 @@ async function plantillaFactura() {
     const r = await fetch('formatos/formato-factura.xlsx'); return r.ok ? r.arrayBuffer() : null;
   } catch { return null; }
 }
-const MAX_FACTURAS = 4;   // bloques que trae la hoja FORMATO FACTURA
+const MAX_FACTURAS = 10;  // una hoja FACTURA por factura; el COMPLEMENTO tiene 10 renglones
 async function excelFacol(op) {
   let factura = null;
   if (op.requiere_factura !== false) { const n = await preguntarFacturas(op); if (!n) return null; factura = {n, datos: await datosColorines(op.modalidad), plantilla: await plantillaFactura()}; }
